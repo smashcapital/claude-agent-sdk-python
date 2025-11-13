@@ -1,4 +1,19 @@
-"""Type definitions for Claude SDK."""
+"""Type definitions for Claude SDK.
+
+This module provides TypedDict definitions for all dictionary-based data structures
+used in the SDK, particularly API responses from the Claude Code CLI and internal
+control protocol messages.
+
+Type Organization:
+- Raw Message Structures: Dictionaries from CLI before parsing
+- Content Block Structures: Message content components
+- Control Protocol: SDK control request/response structures
+- Hook Types: Hook configuration and callback types
+- MCP Types: MCP server configuration and messages
+- Usage/Metadata: Cost and usage information
+
+Reference: https://docs.anthropic.com/en/docs/claude-code/sdk
+"""
 
 import sys
 from collections.abc import Awaitable, Callable
@@ -626,3 +641,337 @@ class ControlErrorResponse(TypedDict):
 class SDKControlResponse(TypedDict):
     type: Literal["control_response"]
     response: ControlResponse | ControlErrorResponse
+
+
+# ============================================================================
+# Raw Message Structures (from CLI output, before parsing)
+# ============================================================================
+# These TypedDicts represent the raw dictionary structures received from the
+# Claude Code CLI before they are parsed into dataclass Message objects.
+
+
+class RawTextContentBlock(TypedDict):
+    """Raw text content block from CLI output.
+
+    See: parse_message in message_parser.py
+    """
+
+    type: Literal["text"]
+    text: str
+
+
+class RawThinkingContentBlock(TypedDict):
+    """Raw thinking content block from CLI output.
+
+    See: parse_message in message_parser.py
+    """
+
+    type: Literal["thinking"]
+    thinking: str
+    signature: str
+
+
+class RawToolUseContentBlock(TypedDict):
+    """Raw tool use content block from CLI output.
+
+    See: parse_message in message_parser.py
+    """
+
+    type: Literal["tool_use"]
+    id: str
+    name: str
+    input: dict[str, Any]
+
+
+class RawToolResultContentBlock(TypedDict):
+    """Raw tool result content block from CLI output.
+
+    See: parse_message in message_parser.py
+    """
+
+    type: Literal["tool_result"]
+    tool_use_id: str
+    content: NotRequired[str | list[dict[str, Any]]]
+    is_error: NotRequired[bool]
+
+
+# Union of all content block types
+RawContentBlock = (
+    RawTextContentBlock
+    | RawThinkingContentBlock
+    | RawToolUseContentBlock
+    | RawToolResultContentBlock
+)
+
+
+class RawUserMessageContent(TypedDict):
+    """Raw user message content structure from CLI."""
+
+    role: Literal["user"]
+    content: str | list[RawContentBlock]
+
+
+class RawUserMessage(TypedDict):
+    """Raw user message from CLI output.
+
+    See: parse_message in message_parser.py for parsing logic.
+    """
+
+    type: Literal["user"]
+    message: RawUserMessageContent
+    parent_tool_use_id: NotRequired[str | None]
+
+
+class RawAssistantMessageContent(TypedDict):
+    """Raw assistant message content structure from CLI."""
+
+    role: Literal["assistant"]
+    content: list[RawContentBlock]
+    model: str
+
+
+class RawAssistantMessage(TypedDict):
+    """Raw assistant message from CLI output.
+
+    See: parse_message in message_parser.py for parsing logic.
+    """
+
+    type: Literal["assistant"]
+    message: RawAssistantMessageContent
+    parent_tool_use_id: NotRequired[str | None]
+
+
+class RawSystemMessage(TypedDict):
+    """Raw system message from CLI output.
+
+    System messages contain metadata and control information.
+    See: parse_message in message_parser.py for parsing logic.
+    """
+
+    type: Literal["system"]
+    subtype: str
+    # Additional fields depend on subtype, so we allow any dict structure
+
+
+class UsageMetadata(TypedDict):
+    """Usage metadata from Claude API.
+
+    See: https://docs.anthropic.com/claude/reference/messages
+    """
+
+    input_tokens: NotRequired[int]
+    output_tokens: NotRequired[int]
+    cache_creation_input_tokens: NotRequired[int]
+    cache_read_input_tokens: NotRequired[int]
+
+
+class RawResultMessage(TypedDict):
+    """Raw result message from CLI output.
+
+    Contains cost, usage, and completion information.
+    See: parse_message in message_parser.py for parsing logic.
+    """
+
+    type: Literal["result"]
+    subtype: str
+    duration_ms: int
+    duration_api_ms: int
+    is_error: bool
+    num_turns: int
+    session_id: str
+    total_cost_usd: NotRequired[float | None]
+    usage: NotRequired[UsageMetadata | None]
+    result: NotRequired[str | None]
+
+
+class RawStreamEvent(TypedDict):
+    """Raw stream event from CLI output.
+
+    Contains partial message updates during streaming.
+    See: parse_message in message_parser.py for parsing logic.
+
+    Reference: https://docs.anthropic.com/claude/reference/messages-streaming
+    """
+
+    type: Literal["stream_event"]
+    uuid: str
+    session_id: str
+    event: dict[str, Any]  # Raw Anthropic API stream event
+    parent_tool_use_id: NotRequired[str | None]
+
+
+# Union of all raw message types
+RawMessage = (
+    RawUserMessage
+    | RawAssistantMessage
+    | RawSystemMessage
+    | RawResultMessage
+    | RawStreamEvent
+)
+
+
+# ============================================================================
+# JSONRPC and MCP Message Structures
+# ============================================================================
+
+
+class JSONRPCError(TypedDict):
+    """JSONRPC error object.
+
+    See: https://www.jsonrpc.org/specification#error_object
+    """
+
+    code: int
+    message: str
+    data: NotRequired[Any]
+
+
+class JSONRPCRequest(TypedDict):
+    """JSONRPC request message.
+
+    See: https://www.jsonrpc.org/specification#request_object
+    """
+
+    jsonrpc: Literal["2.0"]
+    method: str
+    params: NotRequired[dict[str, Any]]
+    id: NotRequired[str | int | None]
+
+
+class JSONRPCSuccessResponse(TypedDict):
+    """JSONRPC success response message.
+
+    See: https://www.jsonrpc.org/specification#response_object
+    """
+
+    jsonrpc: Literal["2.0"]
+    result: Any
+    id: str | int | None
+
+
+class JSONRPCErrorResponse(TypedDict):
+    """JSONRPC error response message.
+
+    See: https://www.jsonrpc.org/specification#response_object
+    """
+
+    jsonrpc: Literal["2.0"]
+    error: JSONRPCError
+    id: str | int | None
+
+
+JSONRPCResponse = JSONRPCSuccessResponse | JSONRPCErrorResponse
+
+
+class MCPServerCapabilities(TypedDict, total=False):
+    """MCP server capabilities.
+
+    See: https://modelcontextprotocol.io/docs/concepts/architecture
+    """
+
+    tools: NotRequired[dict[str, Any]]
+    resources: NotRequired[dict[str, Any]]
+    prompts: NotRequired[dict[str, Any]]
+
+
+class MCPServerInfo(TypedDict):
+    """MCP server information.
+
+    See: https://modelcontextprotocol.io/docs/concepts/architecture
+    """
+
+    name: str
+    version: str
+
+
+class MCPInitializeResult(TypedDict):
+    """MCP initialize response result.
+
+    See: https://modelcontextprotocol.io/docs/concepts/lifecycle
+    """
+
+    protocolVersion: str
+    capabilities: MCPServerCapabilities
+    serverInfo: MCPServerInfo
+
+
+class MCPToolSchema(TypedDict):
+    """MCP tool schema definition.
+
+    See: https://modelcontextprotocol.io/docs/concepts/tools
+    """
+
+    name: str
+    description: NotRequired[str]
+    inputSchema: dict[str, Any]
+
+
+class MCPToolsListResult(TypedDict):
+    """MCP tools/list response result.
+
+    See: https://modelcontextprotocol.io/docs/concepts/tools
+    """
+
+    tools: list[MCPToolSchema]
+
+
+class MCPTextContent(TypedDict):
+    """MCP text content item.
+
+    See: https://modelcontextprotocol.io/docs/concepts/tools
+    """
+
+    type: Literal["text"]
+    text: str
+
+
+class MCPImageContent(TypedDict):
+    """MCP image content item.
+
+    See: https://modelcontextprotocol.io/docs/concepts/tools
+    """
+
+    type: Literal["image"]
+    data: str
+    mimeType: str
+
+
+MCPContent = MCPTextContent | MCPImageContent
+
+
+class MCPToolCallResult(TypedDict):
+    """MCP tools/call response result.
+
+    See: https://modelcontextprotocol.io/docs/concepts/tools
+    """
+
+    content: list[MCPContent]
+    isError: NotRequired[bool]
+
+
+# ============================================================================
+# Server Initialization and Info Structures
+# ============================================================================
+
+
+class ServerCommandInfo(TypedDict, total=False):
+    """Information about a server command.
+
+    Returned in server initialization response.
+    """
+
+    name: str
+    description: NotRequired[str]
+    args: NotRequired[list[dict[str, Any]]]
+
+
+class ServerInitializationInfo(TypedDict, total=False):
+    """Server initialization information from Claude Code CLI.
+
+    Contains available commands, output styles, and server capabilities.
+    """
+
+    commands: NotRequired[list[ServerCommandInfo]]
+    output_style: NotRequired[str]
+    available_output_styles: NotRequired[list[str]]
+    capabilities: NotRequired[dict[str, Any]]
